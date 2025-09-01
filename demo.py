@@ -1,4 +1,3 @@
-# By IT-JIM, 2022
 import cv2
 import numpy as np
 import open3d as o3d
@@ -17,7 +16,6 @@ import kgdet.processing as prs
 import kgdet.mmdetection.tools.custom_test as kgdet
 import mmcv
     
-
 ########################################################################################################################
 class Demo():
     def __init__(self) -> None:
@@ -39,33 +37,36 @@ class Demo():
         parser.add_argument('--out', type=str, default='./output', help='Directory for output results.')
         parser.add_argument('--mesh', type=str, default='./meshes', help='Directory of a folder containing pattern-meshes.')
         parser.add_argument('--checkpoints', type=str, default='./checkpoints', help='Directory of a folder containing checkpoints for kgdet.')
-        parser.add_argument('--type', type=str, choices=['pants', 'shirt'], help='Target type of garment for reconstruction.', required=True)
         parser.add_argument('--front', type=str, help='Path to image of a front side of a garment.', required=True)
-        parser.add_argument('--back', type=str, help='Path to image of a front side of a garment.',default=None, required=False)
+        parser.add_argument('--back', type=str, help='Path to image of a back side of a garment.',default=None, required=True) # Changed back to required=True
 
         self._opt = parser.parse_args()
     
     def get_dicts(self):
-        self._type_dict = {"shirt" : 1,
-                           "pants" : 8}
-        self._side_dict = {str(self._opt.front): "front", str(self._opt.back) : "back"}   
+        # Defaulting to "shirt" as the garment type, since it's no longer an argument
+        self._type = "shirt" 
+        self._type_dict = {"shirt": 1, "pants": 8}
+        
+        # Only accept front and back, assuming back is always provided
+        self._side_dict = {str(self._opt.front): "front", str(self._opt.back): "back"} 
     
     def get_path(self):
-        self._is_both_sides = True if self._opt.back is not None else False
+        # We now assume both sides are always provided since '--back' is required
+        self._is_both_sides = True
         
-        # Setting texture paths to a mesh corresponding to a garment-type
-        self._p_mesh: Path = Path(self._opt.mesh) / self._opt.type
+        # Setting texture paths to a mesh corresponding to the hardcoded garment-type
+        self._p_mesh: Path = Path(self._opt.mesh) / self._type
         self._p_mtl, _ = utils.find_suff(self._p_mesh, suff='.mtl')
         assert self._p_mtl is not None, f'.mtl file in {self._p_mesh} not found'
         
-        self._p_text: Path = self._p_mesh / f'tex_{self._opt.type}.png'
+        self._p_text: Path = self._p_mesh / f'tex_{self._type}.png'
         assert self._p_mesh.exists(), f"'{self._p_mesh}' doesn't exist."
         assert self._p_text.is_file(), f"'{self._p_text}' isn't file"
         
         # Preparing metadata paths: a side-garment image and texture-side keypoints
         _p_text_f_kp: Path = self._p_mesh / 'keypoints_f.json'
         _p_text_b_kp: Path = self._p_mesh / 'keypoints_b.json'
-        self._p_text_kp_dict: Dict[str, Path] = {"front" : _p_text_f_kp, "back" : _p_text_b_kp}
+        self._p_text_kp_dict: Dict[str, Path] = {"front": _p_text_f_kp, "back": _p_text_b_kp}
         
         # Prepare checkpoints path
         self._p_ckpts = Path(self._opt.checkpoints)
@@ -84,7 +85,7 @@ class Demo():
         self._p_kgdet_temp = Path('.tmp')
         self._p_kgdet_temp.mkdir(exist_ok=True)
         
-        i_names = [self._opt.front] if self._opt.back is None else [self._opt.front, self._opt.back]
+        i_names = [self._opt.front, self._opt.back]
         for i_name in i_names:
             f_from = Path(self._opt.root) / i_name
             f_to = self._p_kgdet_temp / i_name
@@ -93,7 +94,7 @@ class Demo():
     def clear_tmp(self):
         if hasattr(self, "_p_kgdet_temp") and self._p_kgdet_temp.exists():
             shutil.rmtree(self._p_kgdet_temp)
-        
+    
     def get_kgdet(self):
         p_configs = Path('kgdet/configs')
         kgdet_ckpts = self._p_ckpts / 'KGDet_epoch-12.pth'
@@ -125,14 +126,14 @@ class Demo():
                 is_valid, pts = prs.process_kgdet_side(pts_dict['keypoints'], cat_id=class_id, 
                                                        side=side, visualize=False, to_reshape=True)
                 if not is_valid:
-                    processed_meta["keypoints"] = pts                
+                    processed_meta["keypoints"] = pts             
 
-                yield {"category_id" : processed_meta["category_id"],
-                       "side" : side,
-                       "g_pts" : processed_meta["keypoints"],
-                       "g_mask" : processed_meta["mask"],
-                       "g_img" : cv2.imread(str(p_image)),
-                       "p_g_img" : p_image}
+                yield {"category_id": processed_meta["category_id"],
+                       "side": side,
+                       "g_pts": processed_meta["keypoints"],
+                       "g_mask": processed_meta["mask"],
+                       "g_img": cv2.imread(str(p_image)),
+                       "p_g_img": p_image}
             
         return list(generator(pts_dicts))
 
@@ -146,7 +147,7 @@ class Demo():
                 
                 _dict["t_pts"] = t_dict["keypoints"]
                 _dict["t_mask"] = t_dict["mask"]
-                _dict["t_img"] = text_img                
+                _dict["t_img"] = text_img                 
                 yield _dict
         
         text_img = cv2.imread(str(self._p_text))
@@ -173,7 +174,7 @@ class Demo():
         assert success, f'{self._p_mtl} was not changed'
 
     def run(self):
-        class_id = self._type_dict[self._opt.type]
+        class_id = self._type_dict[self._type]
         
         logger.info(f'[started]\tGarment keypoints preparation.')
         _, keypoints_metas = kgdet.get_all_keypoints(self._kgdet_cfg)
@@ -213,12 +214,9 @@ class Demo():
         logger.info(f'[finished]\tWarping garment image to uv.')
         
         logger.info(f'[started]\tSaving textured mesh to {self._p_mesh}.')
-        if self._is_both_sides:
-            text_f = results["front"]
-            text_b = results["back"]
-            texture = wrp.merge_sides_texture(text_f, text_b)
-        else:
-            texture = results["front"]
+        text_f = results["front"]
+        text_b = results["back"]
+        texture = wrp.merge_sides_texture(text_f, text_b)
         self.save_recon(texture)
         logger.info(f'[finished]\tSaving textured mesh to {self._p_mesh}.')
 
